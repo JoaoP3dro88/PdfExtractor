@@ -1,0 +1,11 @@
+backend/tools/
+backend/data/
+backend/teste_job/
+logs/
+.env
+cert.pem
+key.pem
+__pycache__/
+dist/
+build/
+node_modules/
