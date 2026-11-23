@@ -32,6 +32,7 @@ def _carregar():
 
     ex.POPPLER_PATH = str(settings.poppler_path)
     ex.pytesseract.pytesseract.tesseract_cmd = str(settings.tesseract_cmd)
+    _instalar_fallback_bordas(ex)
     _ex = ex
     return ex
 
@@ -82,3 +83,37 @@ def executar(pdf: Path, job_dir: Path, padrao_us: bool = False) -> dict:
         "avisos": avisos,
         "arquivos": arquivos + ["revisar.csv"],
     }
+
+def _instalar_fallback_bordas(ex):
+    """Se a borda direita da tabela estiver cortada no scan, estima as bordas
+    pelas divisórias de coluna visíveis. Só age quando o original falha."""
+    import cv2
+    import numpy as np
+
+    original = ex.achar_bordas
+
+    def achar_bordas(bw):
+        bordas, score = original(bw)
+        if bordas is not None:
+            return bordas, score
+
+        v = cv2.morphologyEx(bw, cv2.MORPH_OPEN,
+                             cv2.getStructuringElement(cv2.MORPH_RECT, (1, 120)))
+        proj = v.sum(axis=0) / 255.0
+        xs = [x for x in range(len(proj)) if proj[x] > 300]
+        cands = [int(np.mean(c)) for c in ex._clusters(xs)]
+
+        melhor, melhor_s, melhor_erro = None, -1, 0
+        for L in cands:
+            for W in range(1300, 1521, 2):
+                dist = [min((abs(c - (L + f * W)) for c in cands), default=999)
+                        for f in ex.COL_FRACS]
+                ok = [d for d in dist if d < 14]
+                erro = sum(ok)
+                if len(ok) > melhor_s or (len(ok) == melhor_s and erro < melhor_erro):
+                    melhor, melhor_s, melhor_erro = (L, L + W), len(ok), erro
+        if melhor_s >= 5:
+            return melhor, melhor_s
+        return None, melhor_s
+
+    ex.achar_bordas = achar_bordas
