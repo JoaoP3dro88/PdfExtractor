@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import json
 from pathlib import Path
 
 from pdf2image import pdfinfo_from_path
@@ -61,6 +62,10 @@ def executar(pdf: Path, job_dir: Path, padrao_us: bool = False) -> dict:
     saida, linhas_por_peca, n = ex.consolidar(folhas)
     sep, dec = (",", ".") if padrao_us else (";", ",")
     arquivos = ex.gravar(str(saida_dir), saida, sep, dec)
+
+    (job_dir / "dados.json").write_text(
+        json.dumps({"grupos": ex.NOMES_GRUPO, "linhas": saida}, ensure_ascii=False),
+        encoding="utf-8")
 
     avisos = []
     if len(folhas) % ex.HALVES_PER_PART != 0:
