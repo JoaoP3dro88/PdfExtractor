@@ -10,6 +10,7 @@ from pdf2image import pdfinfo_from_path
 from .config import settings
 
 _ex = None   # módulo extrator, carregado sob demanda
+_falhas: list[dict] = []   # folhas que não puderam ser lidas no job atual (1 worker)
 
 
 def _carregar():
@@ -33,6 +34,7 @@ def _carregar():
     ex.POPPLER_PATH = str(settings.poppler_path)
     ex.pytesseract.pytesseract.tesseract_cmd = str(settings.tesseract_cmd)
     _instalar_fallback_bordas(ex)
+    _instalar_tolerancia_a_falhas(ex)
     _ex = ex
     return ex
 
@@ -49,6 +51,23 @@ def folhas_prontas(cache_dir: Path) -> int:
     return len(list(cache_dir.glob("folha_*.json"))) if cache_dir.exists() else 0
 
 
+def _descrever_falhas(ex, cache: Path) -> list[dict]:
+    """Traduz as falhas (f015 -> folha 16, página 8, lado esquerdo, peça 4).
+    Apaga o cache vazio dessas folhas para que uma nova execução tente de novo."""
+    saida = []
+    for f in _falhas:
+        idx = int(f["tag"].lstrip("f"))
+        saida.append({
+            "folha": idx + 1,
+            "pagina": idx // 2 + 1,
+            "lado": "esquerda" if idx % 2 == 0 else "direita",
+            "peca": idx // ex.HALVES_PER_PART + 1,
+            "motivo": f["motivo"],
+        })
+        (cache / f"folha_{idx:03d}.json").unlink(missing_ok=True)
+    return sorted(saida, key=lambda x: x["folha"])
+
+
 def executar(pdf: Path, job_dir: Path, padrao_us: bool = False) -> dict:
     """Roda o pipeline completo e devolve um resumo."""
     ex = _carregar()
@@ -56,30 +75,43 @@ def executar(pdf: Path, job_dir: Path, padrao_us: bool = False) -> dict:
     cache = job_dir / "cache"
     saida_dir = job_dir / "saida"
 
+    _falhas.clear()
     folhas = ex.ocr_bruto(str(pdf), str(cache))
     if not folhas:
         raise ValueError("Nenhuma folha foi lida do PDF.")
+    if len(_falhas) == len(folhas):
+        raise ValueError("Nenhuma folha pôde ser lida (grade da tabela não encontrada).")
 
     saida, linhas_por_peca, n = ex.consolidar(folhas)
     sep, dec = (",", ".") if padrao_us else (";", ",")
     arquivos = ex.gravar(str(saida_dir), saida, sep, dec)
-
     (job_dir / "dados.json").write_text(
         json.dumps({"grupos": ex.NOMES_GRUPO, "linhas": saida}, ensure_ascii=False),
         encoding="utf-8")
 
+    falhas = _descrever_falhas(ex, cache)
+
     avisos = []
+    for f in falhas:
+        avisos.append(f"Folha {f['folha']} (página {f['pagina']}, lado {f['lado']}, "
+                      f"peça {f['peca']}) não pôde ser lida: grade da tabela não "
+                      f"encontrada. As linhas dessa folha ficaram em branco.")
+    if falhas and n != max(linhas_por_peca):
+        avisos.append("Por causa das folhas com erro, a referência de características "
+                      f"({n}) pode estar incompleta. Confira os dados.")
     if len(folhas) % ex.HALVES_PER_PART != 0:
         avisos.append(f"O PDF tem {len(folhas)} folhas, que não é múltiplo de "
                       f"{ex.HALVES_PER_PART}; a última peça pode estar incompleta.")
+    falhou = {f["peca"] for f in falhas}
     for i, k in enumerate(linhas_por_peca, 1):
-        if k != n:
+        if k != n and i not in falhou:
             avisos.append(f"Peça {i}: {k} linhas lidas (esperado {n}).")
 
     return {
         "pecas": len(linhas_por_peca),
         "caracteristicas": n,
         "linhas_revisar": sum(1 for x in saida if x["obs"]),
+        "folhas_com_erro": falhas,
         "avisos": avisos,
         "arquivos": arquivos + ["revisar.csv"],
     }
@@ -117,3 +149,18 @@ def _instalar_fallback_bordas(ex):
         return None, melhor_s
 
     ex.achar_bordas = achar_bordas
+
+
+def _instalar_tolerancia_a_falhas(ex):
+    """Se uma folha falhar (grade cortada, scan torto...), registra e devolve
+    lista vazia em vez de derrubar o job inteiro."""
+    original = ex.processar_folha
+
+    def processar_folha(g, debug_dir=None, tag=""):
+        try:
+            return original(g, debug_dir, tag=tag)
+        except Exception as e:                      # noqa: BLE001
+            _falhas.append({"tag": tag, "motivo": f"{type(e).__name__}: {e}"})
+            return []
+
+    ex.processar_folha = processar_folha
