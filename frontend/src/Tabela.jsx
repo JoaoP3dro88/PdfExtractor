@@ -6,6 +6,7 @@ const OBS = {
   medido_recalculado: 'Medido recalculado (nominal + desvio): a leitura original não batia.',
   sinal_corrigido: 'Sinal do valor corrigido (provável “-” espúrio do OCR).',
   valor_ausente: 'Algum valor não foi lido.',
+  grupo_indefinido: 'Grupo não identificado: a lista de referência ficou incompleta por folhas com erro.',
 }
 const fmt = (v) => (v == null ? '' : v.toFixed(4).replace('.', ','))
 const PASSO = 300

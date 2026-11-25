@@ -51,18 +51,21 @@ def folhas_prontas(cache_dir: Path) -> int:
     return len(list(cache_dir.glob("folha_*.json"))) if cache_dir.exists() else 0
 
 
-def _descrever_falhas(ex, cache: Path) -> list[dict]:
-    """Traduz as falhas (f015 -> folha 16, página 8, lado esquerdo, peça 4).
-    Apaga o cache vazio dessas folhas para que uma nova execução tente de novo."""
+def _descrever_falhas(ex, folhas, cache: Path) -> list[dict]:
+    """Folhas com erro agora ou com cache vazio de uma tentativa anterior.
+    Apaga o cache delas para que uma nova execução tente de novo."""
+    motivos = {int(f["tag"].lstrip("f")): f["motivo"] for f in _falhas}
+    for f in folhas:
+        if not f["itens"]:
+            motivos.setdefault(f["idx"], "folha sem linhas lidas")
     saida = []
-    for f in _falhas:
-        idx = int(f["tag"].lstrip("f"))
+    for idx, motivo in motivos.items():
         saida.append({
             "folha": idx + 1,
             "pagina": idx // 2 + 1,
             "lado": "esquerda" if idx % 2 == 0 else "direita",
             "peca": idx // ex.HALVES_PER_PART + 1,
-            "motivo": f["motivo"],
+            "motivo": motivo,
         })
         (cache / f"folha_{idx:03d}.json").unlink(missing_ok=True)
     return sorted(saida, key=lambda x: x["folha"])
@@ -79,17 +82,25 @@ def executar(pdf: Path, job_dir: Path, padrao_us: bool = False) -> dict:
     folhas = ex.ocr_bruto(str(pdf), str(cache))
     if not folhas:
         raise ValueError("Nenhuma folha foi lida do PDF.")
-    if len(_falhas) == len(folhas):
+
+    falhas = _descrever_falhas(ex, folhas, cache)   # antes do consolidar
+    if len(falhas) == len(folhas):
         raise ValueError("Nenhuma folha pôde ser lida (grade da tabela não encontrada).")
 
     saida, linhas_por_peca, n = ex.consolidar(folhas)
+
+    # Linhas sem grupo (referência incompleta): não derrubam o job, ficam sinalizadas
+    for x in saida:
+        if x["grupo"] is None:
+            x["grupo"] = "SEM_GRUPO"
+            x["obs"] = ";".join(filter(None, [x["obs"], "grupo_indefinido"]))
+
     sep, dec = (",", ".") if padrao_us else (";", ",")
     arquivos = ex.gravar(str(saida_dir), saida, sep, dec)
     (job_dir / "dados.json").write_text(
         json.dumps({"grupos": ex.NOMES_GRUPO, "linhas": saida}, ensure_ascii=False),
         encoding="utf-8")
 
-    falhas = _descrever_falhas(ex, cache)
 
     avisos = []
     for f in falhas:
