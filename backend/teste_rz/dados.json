@@ -1,0 +1,55 @@
+{
+  "tipo": "rugosidade",
+  "colunas": [
+    { "chave": "pagina", "rotulo": "Pág.", "tipo": "int" },
+    {
+      "chave": "peca",
+      "rotulo": "Peça",
+      "tipo": "texto",
+      "filtro": true,
+      "busca": true
+    },
+    { "chave": "data", "rotulo": "Data", "tipo": "texto" },
+    { "chave": "hora", "rotulo": "Hora", "tipo": "texto" },
+    {
+      "chave": "controlador",
+      "rotulo": "Controlador",
+      "tipo": "texto",
+      "filtro": true
+    },
+    {
+      "chave": "comentario",
+      "rotulo": "Comentário",
+      "tipo": "texto",
+      "busca": true
+    },
+    { "chave": "rz", "rotulo": "Rz (µm)", "tipo": "num", "casas": 4 },
+    { "chave": "rz1max", "rotulo": "Rz1max (µm)", "tipo": "num", "casas": 4 },
+    { "chave": "pt", "rotulo": "Pt (µm)", "tipo": "num", "casas": 4 },
+    { "chave": "wt", "rotulo": "Wt (µm)", "tipo": "num", "casas": 4 }
+  ],
+  "legenda": {
+    "pagina_nao_lida": "Página não reconhecida como relatório de rugosidade (nenhum parâmetro lido).",
+    "parametro_ausente": "Algum parâmetro (Rz, Rz1max, Pt, Wt) não foi lido.",
+    "ordem_atipica": "Valores fora da ordem usual Rz ≤ Rz1max ≤ Pt: confira a leitura.",
+    "cabecalho_incompleto": "Peça, controlador ou data não foram lidos.",
+    "leitura_divergente": "As duas leituras do número (página e recorte) não coincidem: confira.",
+    "posicao_por_ordem": "Rótulo ilegível: o valor foi atribuído pela ordem das linhas da tabela.",
+    "data_invalida": "Data fora do formato esperado (dd-Mmm-aa)."
+  },
+  "linhas": [
+    {
+      "peca": "01",
+      "data": "05/12/2026",
+      "hora": "11:38:13",
+      "controlador": "ADRIANE",
+      "comentario": "RZ ASSENTO",
+      "rz": 0.607,
+      "rz1max": 0.6894,
+      "pt": 1.0559,
+      "wt": 0.2143,
+      "obs": "",
+      "pagina": 1
+    }
+  ]
+}

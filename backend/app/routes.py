@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import os
 import shutil
 import tempfile
@@ -14,8 +15,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
-from . import runner
 from .config import settings
+from .extratores import registro
 from .jobs import manager
 
 router = APIRouter(prefix="/api")
@@ -40,8 +41,30 @@ def _concluido_ou_409(job_id: str) -> dict:
     return st
 
 
+@router.get("/tipos")
+def listar_tipos():
+    """Tipos de documento disponíveis (alimenta o seletor do front)."""
+    return registro.listar()
+
+
 @router.post("/jobs", status_code=202)
-async def criar_job(file: UploadFile = File(...), padrao_us: bool = Form(False)):
+async def criar_job(file: UploadFile = File(...),
+                    tipo: str = Form(registro.PADRAO),
+                    opcoes: str = Form("{}"),
+                    padrao_us: bool = Form(False)):
+    if not registro.existe(tipo):
+        raise HTTPException(400, f"Tipo de documento desconhecido: {tipo}")
+    ext = registro.obter(tipo)
+    try:
+        bruto = json.loads(opcoes or "{}")
+        if not isinstance(bruto, dict):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(400, "Campo 'opcoes' inválido (esperado um objeto JSON).")
+    if padrao_us:                       # compatibilidade com o front antigo
+        bruto.setdefault("padrao_us", True)
+    opts = ext.normalizar_opcoes(bruto)
+
     if manager.cheia():
         raise HTTPException(503, "Fila cheia. Tente novamente em alguns minutos.")
 
@@ -60,7 +83,7 @@ async def criar_job(file: UploadFile = File(...), padrao_us: bool = Form(False))
                 out.write(chunk)
         if tamanho == 0:
             raise HTTPException(400, "Arquivo vazio.")
-        total = await run_in_threadpool(runner.total_folhas, pdf)
+        total = await run_in_threadpool(ext.total_etapas, pdf)
     except HTTPException:
         shutil.rmtree(job_dir, ignore_errors=True)
         raise
@@ -69,8 +92,8 @@ async def criar_job(file: UploadFile = File(...), padrao_us: bool = Form(False))
         raise HTTPException(400, "Não foi possível ler o PDF (arquivo inválido ou corrompido).")
 
     manager.enfileirar(job_id, os.path.basename(file.filename or "relatorio.pdf"),
-                       padrao_us, total)
-    return {"id": job_id, "estado": "na_fila", "total_folhas": total}
+                       tipo, opts, total)
+    return {"id": job_id, "estado": "na_fila", "tipo": tipo, "total_folhas": total}
 
 
 @router.get("/jobs/{job_id}")
@@ -115,8 +138,8 @@ def apagar_job(job_id: str):
     if r == "inexistente":
         raise HTTPException(404, "Job não encontrado.")
     if r == "ocupado":
-        raise HTTPException(409, "Job na fila ou em processamento não pode ser apagado.")
-    return {"ok": True}
+        raise HTTPException(409, "Não foi possível cancelar este job agora.")
+    return {"ok": True, "cancelando": r == "cancelando"}
 
 
 @router.get("/jobs/{job_id}/dados")
@@ -130,14 +153,17 @@ def dados_job(job_id: str):
 
 @router.get("/lote/download")
 def baixar_lote(ids: str = Query(...)):
-    """ZIP com um CSV por grupo juntando vários jobs (coluna extra 'Arquivo')."""
+    """ZIP com um CSV por arquivo de saída juntando vários jobs (coluna extra 'Arquivo')."""
     lista = list(dict.fromkeys(i for i in ids.split(",") if i))
     if not lista or len(lista) > 50:
         raise HTTPException(400, "Informe de 1 a 50 jobs.")
     jobs = [(i, _concluido_ou_409(i)) for i in lista]
-    if len({bool(st.get("padrao_us")) for _, st in jobs}) > 1:
-        raise HTTPException(409, "Os arquivos foram gerados com padrões diferentes (BR e US).")
-    sep = "," if jobs[0][1].get("padrao_us") else ";"
+    if len({st["tipo"] for _, st in jobs}) > 1:
+        raise HTTPException(409, "Só é possível juntar arquivos do mesmo tipo de documento.")
+    if len({json.dumps(st["opcoes"], sort_keys=True) for _, st in jobs}) > 1:
+        raise HTTPException(409, "Os arquivos foram gerados com opções diferentes "
+                                 "(por exemplo, padrão BR e US).")
+    sep = registro.obter(jobs[0][1]["tipo"]).separador_csv(jobs[0][1]["opcoes"])
 
     stems = [Path(st.get("nome_original") or i).stem for i, st in jobs]
     acumulado: dict[str, dict] = {}
